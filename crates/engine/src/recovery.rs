@@ -581,7 +581,9 @@ mod tests {
         let removed = [dir.join("s1.anicraft.0123456789abcdef.tmp"), dir.join("s1.json.0123456789abcdef.tmp"), dir.join("s1.json.tmp")];
         let kept = [
             dir.join("s1.notes.tmp"),
-            dir.join("s1.anicraft.0123456789ABCDEF.tmp"),
+            // Uppercase hex is not the writer's name; a different value, so this is a
+            // different file even where the filesystem folds case (Windows).
+            dir.join("s1.anicraft.ABCDEF0123456789.tmp"),
             dir.join("s1.anicraft.0123456789abcdef0.tmp"),
             dir.join("s1.anicraft.0123.tmp"),
             dir.join("s1.json.bak.tmp"),
