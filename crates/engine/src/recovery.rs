@@ -208,18 +208,29 @@ pub fn clear(dir: &Path, id: &str) -> Result<usize> {
             n += 1;
         }
     }
-    // Leftover temp files of a write that never finished: `<id>.<ext>[.<random>].tmp`.
-    let prefix = format!("{id}.");
+    // Leftover temp files of a write that never finished (see `is_temp_of`).
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with(&prefix) && name.ends_with(".tmp") && std::fs::remove_file(e.path()).is_ok() {
+            if e.file_name().to_str().is_some_and(|name| is_temp_of(name, id)) && std::fs::remove_file(e.path()).is_ok() {
                 n += 1;
             }
         }
     }
     Ok(n)
+}
+
+/// Whether `name` is a leftover temp file of session `id`'s writes: `<id>.<ext>.tmp` (the legacy
+/// name) or `<id>.<ext>.<16 lowercase hex digits>.tmp` (what [`write_atomic`] makes), where `<ext>`
+/// is one of the session's two files. Anything else sharing the prefix is not ours to remove.
+fn is_temp_of(name: &str, id: &str) -> bool {
+    let Some(rest) = name.strip_prefix(id).and_then(|r| r.strip_prefix('.')) else { return false };
+    ["anicraft", "json"].iter().any(|ext| {
+        let Some(rest) = rest.strip_prefix(ext) else { return false };
+        rest == ".tmp"
+            || rest.strip_prefix('.').and_then(|r| r.strip_suffix(".tmp")).is_some_and(|hex| {
+                hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+    })
 }
 
 /// Whether session `id` is running: its lock file is locked by a live process.
@@ -565,11 +576,24 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("s1.anicraft")).unwrap(), b"new");
         assert_eq!(std::fs::read(&planted).unwrap(), b"planted");
         assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
-        // Clearing the session also removes a randomly named temp file a crash left behind.
-        let left = dir.join("s1.anicraft.0123456789abcdef.tmp");
-        std::fs::write(&left, b"half").unwrap();
+        // Clearing the session removes its leftover temp files: the legacy `<id>.<ext>.tmp` and
+        // the current `<id>.<ext>.<16 lowercase hex>.tmp`. Other files sharing the prefix stay.
+        let removed = [dir.join("s1.anicraft.0123456789abcdef.tmp"), dir.join("s1.json.0123456789abcdef.tmp"), dir.join("s1.json.tmp")];
+        let kept = [
+            dir.join("s1.notes.tmp"),
+            dir.join("s1.anicraft.0123456789ABCDEF.tmp"),
+            dir.join("s1.anicraft.0123456789abcdef0.tmp"),
+            dir.join("s1.anicraft.0123.tmp"),
+            dir.join("s1.json.bak.tmp"),
+            dir.join("s10.anicraft.tmp"),
+        ];
+        for p in removed.iter().chain(&kept) {
+            std::fs::write(p, b"half").unwrap();
+        }
         clear(&dir, "s1").unwrap();
-        assert!(!left.exists() && !planted.exists() && victim.exists());
+        assert!(removed.iter().all(|p| !p.exists()), "{removed:?}");
+        assert!(kept.iter().all(|p| p.exists()), "{kept:?}");
+        assert!(!planted.exists() && victim.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
