@@ -203,15 +203,19 @@ pub fn write(dir: &Path, id: &str, doc: &Document, meta: &RecoveryMeta) -> Resul
 pub fn clear(dir: &Path, id: &str) -> Result<usize> {
     check_id(id)?;
     let mut n = 0;
-    for ext in ["anicraft", "json"] {
-        if std::fs::remove_file(file(dir, id, ext)).is_ok() {
+    // Known names are removed directly, so they go even when the folder can't be listed. A
+    // NotFound is the normal case and is ignored, as elsewhere in this module.
+    let known = ["anicraft", "json"].into_iter().flat_map(|ext| [file(dir, id, ext), legacy_temp(dir, id, ext)]);
+    for path in known {
+        if std::fs::remove_file(path).is_ok() {
             n += 1;
         }
     }
-    // Leftover temp files of a write that never finished (see `is_temp_of`).
+    // Leftover randomized temp files of a write that never finished: only listing finds these
+    // (see `is_random_temp_of`).
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
-            if e.file_name().to_str().is_some_and(|name| is_temp_of(name, id)) && std::fs::remove_file(e.path()).is_ok() {
+            if e.file_name().to_str().is_some_and(|name| is_random_temp_of(name, id)) && std::fs::remove_file(e.path()).is_ok() {
                 n += 1;
             }
         }
@@ -219,17 +223,21 @@ pub fn clear(dir: &Path, id: &str) -> Result<usize> {
     Ok(n)
 }
 
-/// Whether `name` is a leftover temp file of session `id`'s writes: `<id>.<ext>.tmp` (the legacy
-/// name) or `<id>.<ext>.<16 lowercase hex digits>.tmp` (what [`write_atomic`] makes), where `<ext>`
-/// is one of the session's two files. Anything else sharing the prefix is not ours to remove.
-fn is_temp_of(name: &str, id: &str) -> bool {
+/// The legacy temp name of session `id`'s file `ext`: `<id>.<ext>.tmp`.
+fn legacy_temp(dir: &Path, id: &str, ext: &str) -> PathBuf {
+    dir.join(format!("{id}.{ext}.tmp"))
+}
+
+/// Whether `name` is a randomized temp file of session `id`'s writes: `<id>.<ext>.<16 lowercase
+/// hex digits>.tmp` (what [`write_atomic`] makes), where `<ext>` is one of the session's two files.
+/// Anything else sharing the prefix, including the legacy name, is not matched here.
+fn is_random_temp_of(name: &str, id: &str) -> bool {
     let Some(rest) = name.strip_prefix(id).and_then(|r| r.strip_prefix('.')) else { return false };
     ["anicraft", "json"].iter().any(|ext| {
-        let Some(rest) = rest.strip_prefix(ext) else { return false };
-        rest == ".tmp"
-            || rest.strip_prefix('.').and_then(|r| r.strip_suffix(".tmp")).is_some_and(|hex| {
-                hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
+        rest.strip_prefix(ext)
+            .and_then(|r| r.strip_prefix('.'))
+            .and_then(|r| r.strip_suffix(".tmp"))
+            .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
     })
 }
 
@@ -585,9 +593,13 @@ mod tests {
             // different file even where the filesystem folds case (Windows).
             dir.join("s1.anicraft.ABCDEF0123456789.tmp"),
             dir.join("s1.anicraft.0123456789abcdef0.tmp"),
+            dir.join("s1.anicraft.0123456789abcde.tmp"),
             dir.join("s1.anicraft.0123.tmp"),
+            dir.join("s1.anicraft.0123456789abcdef.tmp.bak"),
             dir.join("s1.json.bak.tmp"),
             dir.join("s10.anicraft.tmp"),
+            dir.join("s10.json.0123456789abcdef.tmp"),
+            dir.join("s2.anicraft.0123456789abcdef.tmp"),
         ];
         for p in removed.iter().chain(&kept) {
             std::fs::write(p, b"half").unwrap();
@@ -596,6 +608,20 @@ mod tests {
         assert!(removed.iter().all(|p| !p.exists()), "{removed:?}");
         assert!(kept.iter().all(|p| p.exists()), "{kept:?}");
         assert!(!planted.exists() && victim.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_removes_legacy_temp_names_directly_and_counts_them() {
+        let dir = tmp("legacy");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Only the two legacy names exist: no randomized files for listing to find.
+        std::fs::write(dir.join("s1.anicraft.tmp"), b"half").unwrap();
+        std::fs::write(dir.join("s1.json.tmp"), b"half").unwrap();
+        assert_eq!(clear(&dir, "s1").unwrap(), 2);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        // A clear with nothing to remove removes nothing, and is not an error.
+        assert_eq!(clear(&dir, "s1").unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
