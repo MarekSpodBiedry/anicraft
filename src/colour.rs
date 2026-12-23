@@ -490,6 +490,15 @@ fn row_step(cells: &[(Rect, [u8; 3])], i: usize, down: bool) -> usize {
     cells.iter().enumerate().filter(|(_, (r, _))| r.min.y == to).map(|(j, _)| j).take(col + 1).last().unwrap_or(i)
 }
 
+/// The cell left or right of cell `i` in its row; at either end of the row the cell stays.
+fn side_step(cells: &[(Rect, [u8; 3])], i: usize, right: bool) -> usize {
+    let j = if right { i + 1 } else { i.saturating_sub(1) };
+    match (cells.get(i), cells.get(j)) {
+        (Some((a, _)), Some((b, _))) if a.min.y == b.min.y => j,
+        _ => i,
+    }
+}
+
 /// The palette grid (side column, a gap, the web-safe cube), the recent row under it, and the
 /// document's swatches under that. Returns the colour picked, and the one under the pointer or
 /// else the keyboard's cursor. With the grid focused the arrows move the cursor from cell to
@@ -563,9 +572,9 @@ fn swatches(ui: &mut egui::Ui, current: [u8; 3]) -> (Option<[u8; 3]>, Option<[u8
         let start = ui.data(|d| d.get_temp::<usize>(cursor_id)).or_else(|| cells.iter().position(|(_, c)| *c == current)).unwrap_or(0).min(last);
         let to = ui.input(|i| {
             if i.key_pressed(Key::ArrowRight) {
-                (start + 1).min(last)
+                side_step(&cells, start, true)
             } else if i.key_pressed(Key::ArrowLeft) {
-                start.saturating_sub(1)
+                side_step(&cells, start, false)
             } else if i.key_pressed(Key::ArrowDown) {
                 row_step(&cells, start, true)
             } else if i.key_pressed(Key::ArrowUp) {
@@ -797,6 +806,18 @@ mod tests {
         press(&ctx, &mut c, Key::ArrowLeft);
         press(&ctx, &mut c, Key::Enter);
         assert_eq!(c, [0, 0, 0, 255]);
+        // Left and Right stop at the ends of the row: from the second row's first swatch, Left
+        // does not reach the row above, nor does Right from its last reach the row below.
+        press(&ctx, &mut c, Key::ArrowLeft);
+        press(&ctx, &mut c, Key::ArrowDown);
+        press(&ctx, &mut c, Key::ArrowLeft);
+        press(&ctx, &mut c, Key::Enter);
+        assert_eq!(c, [0x33, 0x33, 0x33, 255]);
+        for _ in 0..COLS + 2 {
+            press(&ctx, &mut c, Key::ArrowRight);
+        }
+        press(&ctx, &mut c, Key::Enter);
+        assert_eq!(c, [0x66, 0xff, 0x33, 255]);
     }
 
     #[test]
