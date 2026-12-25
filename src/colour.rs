@@ -1130,6 +1130,50 @@ mod tests {
         assert_eq!(hex_of(&t).as_deref(), Some("#000000"), "the focused swatch (the current colour) shows at once, not the one under the resting pointer");
     }
 
+    /// The first arrow after Tab lands the focus on the palette walks the cursor and keeps the
+    /// focus there, with no settled frame in between: the focus lock is in place from the frame
+    /// the focus arrives, not only once the palette has kept the focus for a pass.
+    #[test]
+    fn an_arrow_on_the_frame_after_tab_lands_walks_and_keeps_the_focus() {
+        use egui::accesskit::TreeUpdate;
+        use egui::{Event, Key, Modifiers, Pos2};
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::theme::apply(&ctx);
+        let id = Id::unique("fill_popup");
+        let mut c = [0, 0, 0, 255];
+        let frame = |ctx: &egui::Context, c: &mut [u8; 4], events: Vec<Event>| -> TreeUpdate {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0))), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                picker(ui, id, c, false, None, false);
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.expect("the accessibility tree")
+        };
+        let key_event = |key: Key, pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        let on_palette = |t: &TreeUpdate| t.nodes.iter().any(|(node, n)| *node == t.focus && n.label() == Some("Colour swatches"));
+        let hex_of = |t: &TreeUpdate| t.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some("Hex colour")).and_then(|n| n.value()).map(str::to_owned);
+        // The pointer rests off the grid, so nothing but the keys moves the cursor.
+        frame(&ctx, &mut c, vec![Event::PointerMoved(Pos2::new(590.0, 490.0))]);
+        frame(&ctx, &mut c, Vec::new());
+        // Tab presses until the focus lands; the release comes on the next frame, with the arrow.
+        let mut landed = None;
+        for _ in 0..10 {
+            let t = frame(&ctx, &mut c, vec![key_event(Key::Tab, true)]);
+            if on_palette(&t) {
+                landed = Some(t);
+                break;
+            }
+            frame(&ctx, &mut c, vec![key_event(Key::Tab, false)]);
+        }
+        let landed = landed.expect("Tab reaches the palette");
+        let before = hex_of(&landed);
+        let t = frame(&ctx, &mut c, vec![key_event(Key::Tab, false), key_event(Key::ArrowDown, true)]);
+        assert!(on_palette(&t), "the arrow keeps the focus on the palette");
+        assert_ne!(hex_of(&t), before, "the arrow walks the cursor on the first frame after Tab lands");
+        frame(&ctx, &mut c, vec![key_event(Key::ArrowDown, false)]);
+    }
+
     #[test]
     fn a_swatch_picked_closes_the_picker() {
         use egui::accesskit::TreeUpdate;
