@@ -591,6 +591,7 @@ fn swatches(ui: &mut egui::Ui, current: [u8; 3]) -> (Option<[u8; 3]>, Option<[u8
         // frame still walks.
         let pointed = clicked.or(hovered.filter(|_| moved));
         let pointer_took = pointed.is_some();
+        let gained = resp.gained_focus();
         let arrowed = !pointer_took && ui.input(|i| [Key::ArrowRight, Key::ArrowLeft, Key::ArrowDown, Key::ArrowUp].iter().any(|k| i.key_pressed(*k)));
         let to = match pointed {
             Some(p) => p,
@@ -612,7 +613,7 @@ fn swatches(ui: &mut egui::Ui, current: [u8; 3]) -> (Option<[u8; 3]>, Option<[u8
         ui.data_mut(|d| {
             if pointer_took {
                 d.remove::<bool>(keys_id);
-            } else if arrowed || resp.gained_focus() {
+            } else if arrowed || gained {
                 // Focus arriving (Tab) also gives the cursor the preview at once: a pointer
                 // resting over another swatch does not keep the top row stale until an arrow.
                 d.insert_temp(keys_id, true);
