@@ -299,45 +299,22 @@ pub(crate) fn picker(ui: &mut egui::Ui, popup: Id, c: &mut [u8; 4], alpha: bool,
     // under the pointer while there is one (#434, #435); at the right end, No Colour and the one
     // button that turns the palette into the mixer and back (#437).
     let hover_id = popup.with("hovered");
-    let hovered: Option<[u8; 3]> = if view == View::Swatches { ui.data(|d| d.get_temp(hover_id)) } else { None };
-    let shown = hovered.map_or(*c, |h| [h[0], h[1], h[2], c[3]]);
     let width = CELL * (COLS + 1) as f32 + CELL * 0.5;
-    ui.allocate_ui_with_layout(vec2(width, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(CELL * 2.5, ui.spacing().interact_size.y), Sense::hover());
-        egui::color_picker::show_color_at(ui.painter(), c32(shown), r);
-        ui.painter().rect_stroke(r, T.rc(), Stroke::new(1.0, T.border), StrokeKind::Inside);
-        if let Some(h) = hex_field(ui, popup, c, shown, alpha) {
-            *c = h;
-            remember(ui.ctx(), popup, [h[0], h[1], h[2]]);
-            changed = true;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if view_toggle(ui, view).clicked() {
-                view = if view == View::Swatches { View::Mixer } else { View::Swatches };
-                ui.data_mut(|d| d.insert_temp(view_id, view));
-            }
-            if let Some(none) = none
-                && ui.selectable_label(*none, tr!("No colour")).on_hover_text(tr!("Draw without this colour")).clicked()
-            {
-                *none = !*none;
-                changed = true;
-            }
-        });
-    });
+    // Reserve the top row, then draw the body first: the preview in the top row must reflect
+    // this frame's pointer and arrow movement at once, not the previous frame's (#990).
+    let (top_rect, _) = ui.allocate_exact_size(vec2(width, ui.spacing().interact_size.y), Sense::hover());
     ui.add_space(4.0);
+    let mut over: Option<[u8; 3]> = None;
     match view {
         View::Swatches => {
-            let (picked, over) = swatches(ui, [c[0], c[1], c[2]]);
-            if over != hovered {
-                // The top row follows the pointer from the next frame.
-                ui.data_mut(|d| match over {
-                    Some(o) => {
-                        d.insert_temp(hover_id, o);
-                    }
-                    None => d.remove::<[u8; 3]>(hover_id),
-                });
-                ui.ctx().request_repaint();
-            }
+            let (picked, o) = swatches(ui, [c[0], c[1], c[2]]);
+            over = o;
+            ui.data_mut(|d| match over {
+                Some(o) => {
+                    d.insert_temp(hover_id, o);
+                }
+                None => d.remove::<[u8; 3]>(hover_id),
+            });
             if let Some(p) = picked {
                 *c = [p[0], p[1], p[2], c[3]];
                 changed = true;
@@ -348,9 +325,7 @@ pub(crate) fn picker(ui: &mut egui::Ui, popup: Id, c: &mut [u8; 4], alpha: bool,
         }
         View::Mixer => {
             // No swatch under the pointer in the mixer: nothing to preview (#436).
-            if hovered.is_some() || ui.data(|d| d.get_temp::<[u8; 3]>(hover_id)).is_some() {
-                ui.data_mut(|d| d.remove::<[u8; 3]>(hover_id));
-            }
+            ui.data_mut(|d| d.remove::<[u8; 3]>(hover_id));
             let mut m = c32(*c);
             ui.spacing_mut().slider_width = (CELL * (COLS + 1) as f32).max(200.0);
             let a = if alpha { egui::color_picker::Alpha::OnlyBlend } else { egui::color_picker::Alpha::Opaque };
@@ -361,6 +336,31 @@ pub(crate) fn picker(ui: &mut egui::Ui, popup: Id, c: &mut [u8; 4], alpha: bool,
                 changed = true;
             }
         }
+    }
+    let shown = over.map_or(*c, |h| [h[0], h[1], h[2], c[3]]);
+    {
+    let mut top = ui.new_child(egui::UiBuilder::new().max_rect(top_rect).layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt("picker_top"));
+    let ui = &mut top;
+    let (r, _) = ui.allocate_exact_size(vec2(CELL * 2.5, ui.spacing().interact_size.y), Sense::hover());
+    egui::color_picker::show_color_at(ui.painter(), c32(shown), r);
+    ui.painter().rect_stroke(r, T.rc(), Stroke::new(1.0, T.border), StrokeKind::Inside);
+    if let Some(h) = hex_field(ui, popup, c, shown, alpha) {
+        *c = h;
+        remember(ui.ctx(), popup, [h[0], h[1], h[2]]);
+        changed = true;
+    }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if view_toggle(ui, view).clicked() {
+            view = if view == View::Swatches { View::Mixer } else { View::Swatches };
+            ui.data_mut(|d| d.insert_temp(view_id, view));
+        }
+        if let Some(none) = none
+            && ui.selectable_label(*none, tr!("No colour")).on_hover_text(tr!("Draw without this colour")).clicked()
+        {
+            *none = !*none;
+            changed = true;
+        }
+    });
     }
     ui.add_space(4.0);
     ui.label(text(Type::Caption, tr!("Or click anything on the stage to take its colour.")));
@@ -1086,10 +1086,9 @@ mod tests {
             assert!((0..10).any(|_| on_palette(&press(&ctx, &mut c, Key::Tab))), "Tab reaches the palette");
             let before = hex_of(&frame(&ctx, &mut c, Vec::new()));
             // The pointer leaves, and ArrowDown is pressed in that same frame.
-            frame(&ctx, &mut c, vec![leave.clone(), key_event(Key::ArrowDown, true)]);
+            // The preview reflects the arrow in the same frame it is pressed.
+            let t = frame(&ctx, &mut c, vec![leave.clone(), key_event(Key::ArrowDown, true)]);
             frame(&ctx, &mut c, vec![key_event(Key::ArrowDown, false)]);
-            // The top row follows from the next frame.
-            let t = frame(&ctx, &mut c, Vec::new());
             assert_ne!(hex_of(&t), before, "{leave:?}: the arrow walks the cursor on the frame the pointer leaves");
         }
     }
