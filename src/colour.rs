@@ -976,13 +976,15 @@ mod tests {
         };
         let on_palette = |t: &TreeUpdate| t.nodes.iter().any(|(node, n)| *node == t.focus && n.label() == Some("Colour swatches"));
         let hex_of = |t: &TreeUpdate| t.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some("Hex colour")).and_then(|n| n.value()).map(str::to_owned);
-        frame(&ctx, &mut c, Vec::new());
-        assert!((0..10).any(|_| on_palette(&press(&ctx, &mut c, Key::Tab))), "Tab reaches the palette");
-        let t = frame(&ctx, &mut c, Vec::new());
-        let grid = t.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some("Colour swatches")).and_then(|n| n.bounds()).expect("the palette");
+        let first = frame(&ctx, &mut c, Vec::new());
+        let grid = first.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some("Colour swatches")).and_then(|n| n.bounds()).expect("the palette");
         let green = Pos2::new(grid.x0 as f32, grid.y0 as f32) + vec2(CELL + CELL * 0.5 + CELL * 5.5, CELL * 0.5);
+        // The pointer comes to rest over green before the palette takes the focus. One that enters
+        // over a swatch once the palette has the focus takes the lead (see
+        // a_pointer_entering_over_another_swatch_takes_the_lead_back), so it must not come after Tab.
         frame(&ctx, &mut c, vec![Event::PointerMoved(green)]);
         frame(&ctx, &mut c, Vec::new());
+        assert!((0..10).any(|_| on_palette(&press(&ctx, &mut c, Key::Tab))), "Tab reaches the palette");
         press(&ctx, &mut c, Key::ArrowRight);
         press(&ctx, &mut c, Key::ArrowRight);
         let t = press(&ctx, &mut c, Key::ArrowDown);
