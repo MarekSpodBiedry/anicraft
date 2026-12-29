@@ -900,16 +900,15 @@ fn set_easing(s: &mut Session, p: &Value) -> Result<Value> {
     let group = crate::cmds_ease::group(p)?;
     let label = easing.label();
     // A frame selection (`layers` and/or `count`): every tween whose span meets it, on every layer.
-    if p.get("layers").is_some() || p.get("count").is_some() {
+    if is_range(p) {
+        let (frame, last) = tween_range(s, p)?;
         let ids = target_layers(s, p)?;
-        let (_, frame) = target(s, p)?;
-        let end = frame.saturating_add(count_param(p)?);
         let mut changed = 0;
         for id in ids {
             let layer = s.layer_mut(Some(id))?;
             for i in 0..layer.keyframes.len() {
                 let Some(k) = layer.keyframe_mut(i) else { continue };
-                if k.start >= end || k.end() <= frame {
+                if k.start > last || k.end() <= frame {
                     continue;
                 }
                 let Some(t) = k.tween.as_mut() else { continue };

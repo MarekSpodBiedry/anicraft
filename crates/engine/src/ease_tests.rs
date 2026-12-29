@@ -249,6 +249,9 @@ fn set_easing_over_a_frame_selection_eases_every_tween_in_it() {
     assert_eq!(v["tweens"], 2);
     assert_eq!(easing_of(&s, first), Easing::BackOut);
     assert_eq!(easing_of(&s, second), Easing::BackOut);
+    // A selection longer than the 10,000-frame insertion cap is accepted, as for the other tween commands.
+    let v = run(&mut s, "timeline.set_easing", json!({"easing": "QuadIn", "layers": [first.0], "frame": 0, "count": 10_001}));
+    assert_eq!(v["tweens"], 1);
     // A selection with no tween in it is an error, as a single empty cell is.
     assert!(s.execute("timeline.set_easing", &json!({"easing": "Linear", "layers": [first.0], "frame": 20, "count": 2})).is_err());
 }
