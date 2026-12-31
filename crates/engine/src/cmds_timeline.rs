@@ -902,18 +902,27 @@ fn set_easing(s: &mut Session, p: &Value) -> Result<Value> {
     // A frame selection (`layers` and/or `count`): every tween whose span meets it, on every layer.
     if is_range(p) {
         let (frame, last) = tween_range(s, p)?;
-        let ids = target_layers(s, p)?;
-        let mut changed = 0;
-        for id in ids {
-            let layer = s.layer_mut(Some(id))?;
-            for i in 0..layer.keyframes.len() {
-                let Some(k) = layer.keyframe_mut(i) else { continue };
+        let (mut changed, mut shape, mut motion) = (0, false, false);
+        for id in target_layers(s, p)? {
+            // Picked by reference first: a mutable one copies its keyframe.
+            let mut picked = Vec::new();
+            for (i, k) in s.timeline().layer(id).into_iter().flat_map(|l| l.keyframes.iter().enumerate()) {
                 if k.start > last || k.end() <= frame {
                     continue;
                 }
-                let Some(t) = k.tween.as_mut() else { continue };
+                match &k.tween {
+                    Some(t) if group.is_some() && t.kind == TweenKind::Shape => shape = true,
+                    Some(_) => picked.push(i),
+                    None => motion |= k.motion.is_some(),
+                }
+            }
+            if picked.is_empty() {
+                continue;
+            }
+            let layer = s.layer_mut(Some(id))?;
+            for i in picked {
+                let Some(t) = layer.keyframe_mut(i).and_then(|k| k.tween.as_mut()) else { continue };
                 match group {
-                    Some(_) if t.kind == TweenKind::Shape => continue,
                     Some(g) => t.set_ease(g, Some(easing.clone())),
                     None => t.easing = easing.clone(),
                 }
@@ -921,7 +930,14 @@ fn set_easing(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         if changed == 0 {
-            return Err(EngineError::State("no tween in the selection; create one first".into()));
+            let why = if shape {
+                "a shape tween has one ease for everything; property groups ease separately in classic tweens"
+            } else if motion {
+                "a motion tween eases each property on its own; use motion.set_ease"
+            } else {
+                "no tween in the selection; create one first"
+            };
+            return Err(EngineError::State(why.into()));
         }
         return Ok(json!({"easing": label, "group": group.map_or("all", |g| g.key()), "tweens": changed}));
     }

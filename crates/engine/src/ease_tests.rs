@@ -252,6 +252,11 @@ fn set_easing_over_a_frame_selection_eases_every_tween_in_it() {
     // A selection longer than the 10,000-frame insertion cap is accepted, as for the other tween commands.
     let v = run(&mut s, "timeline.set_easing", json!({"easing": "QuadIn", "layers": [first.0], "frame": 0, "count": 10_001}));
     assert_eq!(v["tweens"], 1);
+    // A property group doesn't ease a shape tween, and a motion tween has its own command: the error says so.
+    run(&mut s, "timeline.create_shape_tween", json!({"frame": 0, "layer": second.0}));
+    let selection = json!({"easing": "Linear", "group": "position", "layers": [second.0], "frame": 0, "count": 3});
+    let error = s.execute("timeline.set_easing", &selection).unwrap_err().to_string();
+    assert!(error.contains("a shape tween has one ease"), "{error}");
     // A selection with no tween in it is an error, as a single empty cell is.
     assert!(s.execute("timeline.set_easing", &json!({"easing": "Linear", "layers": [first.0], "frame": 20, "count": 2})).is_err());
 }
